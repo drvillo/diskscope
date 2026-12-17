@@ -1,10 +1,13 @@
 import DarwinWalk
 import Foundation
-import ScanCore
 import Testing
 
-private func fixture(_ test: (String) throws -> Void) throws {
-  let dir = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+@testable import ScanCore
+
+private func fixture(
+  in base: URL = FileManager.default.temporaryDirectory, _ test: (String) throws -> Void
+) throws {
+  let dir = base.resolvingSymlinksInPath()
     .appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: dir) }
@@ -137,4 +140,109 @@ private func fixture(_ test: (String) throws -> Void) throws {
     let s = scan.wait()
     #expect(!s.partial && s.entries == 8)
   }
+}
+
+private final class FakeTrash: TrashService {
+  var paths = [String]()
+  var fail = false
+  func moveToTrash(_ url: URL) throws {
+    paths.append(url.path)
+    if fail { throw CocoaError(.fileWriteNoPermission) }
+  }
+}
+
+@Test func globalTagsAndTrash() throws {
+  try fixture(in: URL.cachesDirectory) { root in
+    let fm = FileManager.default
+    let folder = root + "/a"
+    try fm.createDirectory(atPath: folder, withIntermediateDirectories: false)
+    try Data([1, 2]).write(to: URL(fileURLWithPath: folder + "/file"))
+    try Data([3]).write(to: URL(fileURLWithPath: folder + "/only"))
+    try fm.linkItem(atPath: folder + "/file", toPath: root + "/file")
+    let scan = Scan(folder: root)
+    let stats = scan.wait()
+    let page = scan.page(scan.root)
+    let a = try #require(page.rows.first(where: { $0.directory }))
+    let alias = try #require(page.rows.first(where: { !$0.directory }))
+    let child = try #require(scan.page(a.id).rows.first(where: { $0.name == "file" }))
+    scan.mark(a.id, as: .reviewLater)
+    scan.mark(alias.id, as: .keep)
+    scan.mark(child.id, as: .keep)
+    #expect(
+      scan.page(a.id, limit: 1, filter: "absent", tab: .keep).rows.map(\.path)
+        == [child.path, alias.path])
+    scan.mark(child.id, as: .none)
+    #expect(scan.page(scan.root, tab: .keep).rows.map(\.id) == [alias.id])
+    scan.mark(child.id, as: .reviewLater)
+    scan.mark(a.id, as: .delete)
+    #expect(scan.page(scan.root, tab: .reviewLater).rows.map(\.id) == [child.id])
+    #expect(scan.page(a.id, tab: .delete).rows.map(\.id) == [a.id])
+    #expect(scan.page(a.id).rows.count == 2)
+    let trash = FakeTrash()
+    #expect(!page.folder.canTrash(stats))
+    #expect(!a.canTrash(Stats()))
+    #expect(throws: TrashError.self) { try scan.moveToTrash(page.folder, using: trash) }
+    try #require(a.canTrash(stats))
+    trash.fail = true
+    #expect(throws: CocoaError.self) { try scan.moveToTrash(a, using: trash) }
+    #expect(scan.page(scan.root).folder.logical == 3)
+    #expect(scan.page(scan.root).markers.count == 3)
+    trash.fail = false
+    try scan.moveToTrash(a, using: trash)
+    let after = scan.page(a.id, files: true)
+    #expect(after.folder.id == scan.root)
+    #expect(after.markers == [alias.id: .keep])
+    #expect(after.rows.map(\.id) == [alias.id])
+    #expect(after.rows.first?.shared == false)
+    #expect(after.folder.logical == 2 && after.folder.count == 1)
+    #expect(after.stats.entries == 1 && after.stats.uniqueFiles == 1)
+    #expect(scan.page(scan.root, tab: .delete).rows.isEmpty)
+    #expect(throws: TrashError.self) { try scan.moveToTrash(child, using: trash) }
+    #expect(trash.paths == [folder, folder])
+    #expect(fm.fileExists(atPath: child.path))
+    try scan.moveToTrash(alias, using: trash)
+    let empty = scan.page(scan.root)
+    #expect(empty.rows.isEmpty && empty.markers.isEmpty)
+    #expect(empty.folder.logical == 0 && empty.folder.count == 0)
+    #expect(fm.fileExists(atPath: alias.path))
+  }
+}
+
+@Test func refusesStaleTrashTargets() throws {
+  try fixture(in: URL.cachesDirectory) { root in
+    let fm = FileManager.default
+    let path = root + "/file"
+    try Data([42]).write(to: URL(fileURLWithPath: path))
+    try fm.createSymbolicLink(atPath: root + "/link", withDestinationPath: path)
+    let scan = Scan(folder: root)
+    let stats = scan.wait()
+    let row = try #require(scan.page(scan.root).rows.first(where: { $0.name == "file" }))
+    let link = try #require(scan.page(scan.root).rows.first(where: { $0.name == "link" }))
+    try #require(row.canTrash(stats))
+    #expect(!link.canTrash(stats))
+    let trash = FakeTrash()
+    scan.mark(row.id, as: .delete)
+    try fm.moveItem(atPath: path, toPath: path + "2")
+    #expect(throws: TrashError.self) { try scan.moveToTrash(row, using: trash) }
+    try Data().write(to: URL(fileURLWithPath: path))
+    #expect(throws: TrashError.self) { try scan.moveToTrash(row, using: trash) }
+    try fm.moveItem(atPath: path, toPath: path + "3")
+    try fm.createSymbolicLink(atPath: path, withDestinationPath: path + "2")
+    #expect(throws: TrashError.self) { try scan.moveToTrash(row, using: trash) }
+    #expect(trash.paths.isEmpty)
+    #expect(scan.page(scan.root, tab: .delete).rows.first?.id == row.id)
+  }
+}
+
+@Test func protectsSystemPaths() {
+  for path in [
+    "/", "/System", "/System/Volumes/Data", "/System/Volumes/Data/Users",
+    "/SYSTEM/Volumes/DATA/Library/Logs", "/private", "/usr/bin", "/Applications",
+    "/Users/test", "/Users/test/Library", "/Users/test/.Trash/file", "/Users/test/../Shared",
+    "/Volumes/Backup", "/Volumes/Backup/.Spotlight-V100", "/Volumes/Backup/System/file",
+  ] {
+    #expect(!TrashPolicy.allows(path))
+  }
+  #expect(TrashPolicy.allows("/System/Volumes/Data/Users/test/Downloads/file"))
+  #expect(TrashPolicy.allows("/Volumes/External/Photos"))
 }

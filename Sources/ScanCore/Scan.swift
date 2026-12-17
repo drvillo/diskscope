@@ -16,6 +16,11 @@ public struct Row: Sendable {
   public let allocated: UInt64, logical: UInt64, count: Int, modified: Int64
   public func size(_ logical: Bool) -> UInt64 { shared ? 0 : (logical ? self.logical : allocated) }
   fileprivate let raw: [UInt8], inode: UInt64, device: Int32
+  public func canTrash(_ stats: Stats) -> Bool {
+    stats.done && !stats.cancelled && parent != 0 && !partial && !restricted
+      && inode != 0 && device != 0 && TrashPolicy.allows(path)
+      && raw == Array(path.utf8) + [0]
+  }
   public func validatedURL() -> URL? {
     guard id != 0, !restricted, inode != 0, dw_policy() == 0,
       dw_validate(raw, inode, device, directory ? 1 : 0) != 0
@@ -29,6 +34,7 @@ public struct Row: Sendable {
 }
 
 public struct Page: Sendable {
+  public let markers: [Int: Marker], tab: Marker
   public let stats: Stats, folder: Row, rows: [Row], matches: Int
 }
 
@@ -106,6 +112,9 @@ private struct Job {
 // one bounded batch each and commit synchronously; no producer queue can grow.
 public final class Scan: @unchecked Sendable {
   private let lock = NSCondition()
+  private var markers = [Int: Marker]()
+  private var removed = Set<Int>()
+  private let trashLock = NSLock()
   private let store = Store()
   private var stats = Stats()
   private var pending = [Int32]()
@@ -340,16 +349,27 @@ public final class Scan: @unchecked Sendable {
 extension Scan {
   public func page(
     _ id: Int, logical: Bool = false, limit: Int = 200,
-    files: Bool = false, filter: String = ""
+    files: Bool = false, filter: String = "", tab: Marker = .none
   ) -> Page {
     lock.lock()
     defer { lock.unlock() }
     var snapshot = stats
     if !snapshot.done { snapshot.seconds = elapsed }
+    let id = availableAncestor(id)
     let folder = store.row(id)
+    if tab != .none {
+      let tagged = markers.compactMap { key, value in value == tab ? store.row(key) : nil }
+        .sorted { a, b in
+          let x = a.size(logical)
+          let y = b.size(logical)
+          return x == y ? a.raw.lexicographicallyPrecedes(b.raw) : x > y
+        }
+      return Page(
+        markers: markers, tab: tab, stats: snapshot, folder: folder,
+        rows: tagged, matches: tagged.count)
+    }
     // Recursive top files are queried on the frozen result only.
     let recursive = files && snapshot.done
-    if recursive { lock.unlock() }
     var matches = 0
     var best = [(id: Int, size: UInt64)]()
     func before(_ a: (id: Int, size: UInt64), _ b: (id: Int, size: UInt64)) -> Bool {
@@ -388,7 +408,101 @@ extension Scan {
       i = Int(store[i].next)
     }
     let rows = best.map { store.row($0.id) }
-    if recursive { lock.lock() }
-    return Page(stats: snapshot, folder: folder, rows: rows, matches: matches)
+    return Page(
+      markers: markers, tab: tab, stats: snapshot, folder: folder, rows: rows, matches: matches)
+  }
+}
+
+extension Scan {
+  // Detached subtrees retain their IDs. If a global action removed the current
+  // directory (or an ancestor), return to the closest surviving parent.
+  private func availableAncestor(_ id: Int) -> Int {
+    if removed.isEmpty { return id }
+    var i = id
+    var result = id
+    while i != 0 {
+      if removed.contains(i) { result = Int(store[i].parent) }
+      i = Int(store[i].parent)
+    }
+    return result
+  }
+
+  public func mark(_ id: Int, as marker: Marker) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard (1..<store.count).contains(id), availableAncestor(id) == id else { return }
+    markers[id] = marker == .none ? nil : marker
+  }
+
+  public func moveToTrash(_ row: Row, using service: TrashService) throws {
+    trashLock.lock()
+    defer { trashLock.unlock() }
+    lock.lock()
+    let id = row.id
+    let snapshot = stats
+    let eligible = row.canTrash(snapshot) && id < store.count && availableAncestor(id) == id
+    let target = eligible ? store.row(id) : nil
+    lock.unlock()
+    guard let target, target.raw == row.raw, target.inode == row.inode,
+      target.device == row.device, target.directory == row.directory,
+      target.canTrash(snapshot), let url = target.validatedURL(),
+      url.withUnsafeFileSystemRepresentation({ ptr in
+        ptr.map { Array(String(cString: $0).utf8) == target.raw.dropLast() } ?? false
+      })
+    else { throw TrashError.unavailable }
+    try service.moveToTrash(url)
+    lock.lock()
+    defer { lock.unlock() }
+    detach(id)
+  }
+
+  private func detach(_ id: Int) {
+    let n = store[id]
+    let parent = Int(n.parent)
+    removed.insert(id)
+    markers = markers.filter { availableAncestor($0.key) == $0.key }
+    if store[parent].first == id {
+      store[parent].first = n.next
+    } else {
+      var previous = Int(store[parent].first)
+      while store[previous].next != id { previous = Int(store[previous].next) }
+      store[previous].next = n.next
+    }
+    adjust(parent, n.shared ? 0 : n.logical, n.shared ? 0 : n.allocated, -1 - n.count, true)
+    stats.entries -= 1 + Int(n.count)
+
+    // Transfer a removed hard-link owner's charge to its first surviving alias.
+    var lost = Set<Identity>()
+    var i = id
+    while true {
+      let item = store[i]
+      if item.regular && !item.shared {
+        stats.uniqueFiles -= 1
+        let key = Identity(inode: item.inode, device: item.device)
+        if owners.removeValue(forKey: key) != nil { lost.insert(key) }
+      }
+      if item.first != 0 {
+        i = Int(item.first)
+      } else {
+        while i != id && store[i].next == 0 { i = Int(store[i].parent) }
+        if i == id { break }
+        i = Int(store[i].next)
+      }
+    }
+    guard !lost.isEmpty else { return }
+    for i in 1..<store.count where store[i].shared {
+      let key = Identity(inode: store[i].inode, device: store[i].device)
+      guard lost.contains(key), availableAncestor(i) == i else { continue }
+      if let old = owners[key], !store.path(i).lexicographicallyPrecedes(store.path(old)) {
+        continue
+      }
+      owners[key] = i
+    }
+    for key in lost {
+      guard let i = owners[key] else { continue }
+      store[i].shared = false
+      stats.uniqueFiles += 1
+      adjust(Int(store[i].parent), store[i].logical, store[i].allocated, 0, false)
+    }
   }
 }

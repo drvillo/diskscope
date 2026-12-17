@@ -31,14 +31,40 @@ extension Controller {
         exit(5)
       }
       if drilled {
-        print("PASS window, panel, scan, table, map bounds, drill-down; active=\(NSApp.isActive)")
-        NSApp.terminate(nil)
+        self.tabs.selectedSegment = 3
+        self.change()
+        self.checkTags()
       } else {
-        self.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        self.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        guard self.table.contextMenu(at: -1) == nil,
+          let menu = self.table.contextMenu(at: 0), self.table.selectedRow == 0,
+          let tag = menu.item(withTitle: "Tag for Delete"),
+          menu.item(withTitle: "Move to Trash Now…") != nil
+        else { exit(7) }
+        self.tagItem(tag)
+        guard self.scan?.page(self.current, tab: .delete).rows.first?.id == self.selected?.id
+        else { exit(8) }
         guard self.selected?.directory == true else { exit(6) }
         self.openDirectory()
         self.checkScan(drilled: true)
       }
+    }
+  }
+
+  private func checkTags() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+      guard self.page?.tab == .delete else {
+        self.checkTags()
+        return
+      }
+      guard self.table.numberOfRows == 1, self.map.rows.count == 1,
+        self.table.tableColumns.first?.title == "Path",
+        self.map.rows.first?.id == self.current
+      else { exit(9) }
+      print(
+        "PASS window, panel, scan, table, map bounds, drill-down, context targeting, global tags; active=\(NSApp.isActive)"
+      )
+      NSApp.terminate(nil)
     }
   }
 }

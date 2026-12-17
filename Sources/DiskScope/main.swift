@@ -68,7 +68,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 1040, height: 760),
     styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-  let table = NSTableView(), map = MapView(), search = NSSearchField()
+  let table = LocationsTable(), map = MapView(), search = NSSearchField()
   let scope = NSTextField(labelWithString: ""), status = NSTextField(labelWithString: "")
   let location = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
   let metric = NSSegmentedControl(
@@ -86,7 +86,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   var folder: String?, scan: Scan?, page: Page?, timer: Timer?
   var current = 0, version = 0, limit = 200
   var querying = false, stopping = false
-  var marks = [Int: String]()
+  var notice: String?
+  let tabs = NSSegmentedControl(
+    labels: Marker.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
   let queries = DispatchQueue(label: "DiskScope.view", qos: .userInitiated)
   var selected: Row? {
     guard let rows = page?.rows, rows.indices.contains(table.selectedRow) else { return nil }
@@ -132,7 +134,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     }
     scope.font = .systemFont(ofSize: 15, weight: .semibold)
     status.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-    for toggle in [metric, mode] {
+    for toggle in [metric, mode, tabs] {
       toggle.selectedSegment = 0
       toggle.target = self
       toggle.action = #selector(change)
@@ -164,6 +166,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
         name == "Name" ? [.autoresizingMask, .userResizingMask] : .userResizingMask
       table.addTableColumn(column)
     }
+    line(tabs)
+    table.makeMenu = { [weak self] in self?.locationMenu() }
     table.delegate = self
     table.dataSource = self
     table.target = self
@@ -177,12 +181,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
     full(scroll)
     full(detail)
+    func tagButton(_ marker: Marker) -> NSButton {
+      let title = marker == .delete ? "Tag for Delete" : marker.title
+      let control = button(marker == .none ? "Clear Tag" : title, #selector(mark(_:)))
+      control.tag = marker.rawValue
+      return control
+    }
     line(
-      revealButton, button("Copy path", #selector(copyPath)), button("Keep", #selector(mark(_:))),
-      button("Review later", #selector(mark(_:))), button("Clear", #selector(mark(_:))))
+      revealButton, button("Copy path", #selector(copyPath)), tagButton(.keep),
+      tagButton(.reviewLater), tagButton(.delete), tagButton(.none))
     let note = NSTextField(
       wrappingLabelWithString:
-        "Read-only • Links, child mounts and cloud-only folders excluded. Allocations can share blocks and are not savings.\nMissing folders? Optionally grant DiskScope Full Disk Access in Privacy & Security, relaunch and rescan."
+        "Scanning is read-only • Links, child mounts and cloud-only folders excluded. Allocations can share blocks and are not savings.\nMissing folders? Optionally grant DiskScope Full Disk Access in Privacy & Security, relaunch and rescan."
     )
     note.font = .systemFont(ofSize: 12)
     note.textColor = .secondaryLabelColor
@@ -203,7 +213,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     version += 1
     scan = nil
     page = nil
-    marks.removeAll()
+    notice = nil
+    tabs.selectedSegment = 0
+    updateTabs()
     table.reloadData()
     map.rows = []
     map.needsDisplay = true
@@ -221,9 +233,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   func controls(_ busy: Bool) {
     for b in [startButton, pick, startup] { b.isEnabled = !busy }
     cancelButton.isEnabled = busy && !stopping
+    let all = tabs.selectedSegment == 0
+    mode.isEnabled = all
+    search.isEnabled = all
     mode.setEnabled(!busy && page != nil, forSegment: 1)
-    up.isEnabled = page != nil && current != scan?.root
-    more.isEnabled = (page?.matches ?? 0) > limit
+    up.isEnabled = all && page != nil && current != scan?.root
+    more.isEnabled = all && (page?.matches ?? 0) > limit
     errors.isEnabled = (page?.stats.errors ?? 0) > 0
   }
   @objc func choose() {
@@ -256,6 +271,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     DispatchQueue.global().async { scan.cancel() }
   }
   func navigate(_ id: Int) {
+    tabs.selectedSegment = 0
     current = id
     mode.selectedSegment = 0
     search.stringValue = ""
@@ -284,9 +300,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     let size = metric.selectedSegment == 1
     let files = mode.selectedSegment == 1
     let count = limit
+    let tab = Marker(rawValue: tabs.selectedSegment) ?? .none
     let text = search.stringValue
     queries.async {
-      let view = scan.page(id, logical: size, limit: count, files: files, filter: text)
+      let view = scan.page(id, logical: size, limit: count, files: files, filter: text, tab: tab)
       DispatchQueue.main.async {
         self.querying = false
         guard generation == self.version else {
@@ -300,6 +317,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   func display(_ view: Page, _ logical: Bool) {
     let old = selected?.id
     page = view
+    current = view.folder.id
+    updateTabs()
     let s = view.stats
     if s.done {
       timer?.invalidate()
@@ -314,6 +333,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
       "\(state)   \(s.entries.formatted()) entries • \(s.pending) pending • \(String(format:"%.1f",s.seconds)) s • \(s.errors) errors (\(s.denied) denied) • \(s.skipped) skipped • \(s.approximate) stat estimates"
     location.stringValue =
       "\(view.folder.path.isEmpty ? "Startup disk" : view.folder.path)   —   \(bytes(view.folder.size(logical)))   •   \(view.rows.count) of \(view.matches)"
+    if let notice {
+      status.stringValue = notice
+      self.notice = nil
+    }
+    if view.tab != .none {
+      location.stringValue = "\(view.tab.title) across this scan • \(view.matches) locations"
+    }
+    table.tableColumns.first?.title = view.tab == .none ? "Name" : "Path"
     table.reloadData()
     if let index = view.rows.firstIndex(where: { $0.id == old }) {
       table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
@@ -341,10 +368,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     case "Items": label.stringValue = row.directory ? row.count.formatted() : "—"
     case "Status":
       label.stringValue = [
-        marks[row.id], row.partial ? "Incomplete" : nil, row.shared ? "Shared • not charged" : nil,
+        page?.markers[row.id]?.title, row.partial ? "Incomplete" : nil,
+        row.shared ? "Shared • not charged" : nil,
         row.restricted ? "Excluded / limited" : nil,
       ].compactMap { $0 }.joined(separator: " • ")
-    default: label.stringValue = (row.directory ? "▸  " : "    ") + row.name
+    default:
+      label.stringValue =
+        (row.directory ? "▸  " : "    ") + (page?.tab == Marker.none ? row.name : row.path)
     }
     return label
   }
@@ -358,12 +388,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
         let date = Date(timeIntervalSince1970: Double(item.modified)).formatted()
         return
           "\(item.path)   •   \(date)   •   \(bytes(item.allocated)) allocated / \(bytes(item.logical)) logical"
-      } ?? "Select an item • Keep and Review later marks last until the next scan."
+      }
+      ?? "Select an item • Tags last until the next scan. Delete is a tag only; right-click to move to Trash."
   }
   @objc func mark(_ sender: NSButton) {
-    guard let row = selected else { return }
-    marks[row.id] = sender.title == "Clear" ? nil : sender.title
-    table.reloadData(forRowIndexes: table.selectedRowIndexes, columnIndexes: IndexSet(integer: 4))
+    applyTag(sender.tag)
   }
   @objc func copyPath() {
     guard let row = selected else { return }
