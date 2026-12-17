@@ -1,6 +1,53 @@
+<img src="Assets/DiskScope.png" width="100" alt="DiskScope icon">
+
 # DiskScope
 
-A native macOS disk-usage explorer optimized for fast whole-disk scans.
+Find large files and folders on your Mac, compare allocated and logical sizes,
+and tag items for review before deciding what to move to Trash.
+
+**[Releases](https://github.com/drvillo/diskscope/releases)** · [0.1.0 notes](docs/RELEASE-0.1.0.md) · Apple silicon · macOS 14+
+
+![Folder scan showing a treemap and ranked directories, with an example path](Assets/Explorer.png)
+
+## Install
+
+When published, download **DiskScope-0.1.0-macos-arm64.zip**, not GitHub’s
+source archives. Before extracting, compare the output of
+`shasum -a 256 DiskScope-0.1.0-macos-arm64.zip` with the release SHA256SUMS.
+A checksum verifies bytes, not publisher identity. Move DiskScope.app to
+Applications before launching or granting access.
+
+**Ad-hoc signed, not Developer ID signed or notarized.** Gatekeeper may block
+a download. Only if you independently trust the source, after a blocked launch
+use System Settings → Privacy & Security → Open Anyway for DiskScope if offered.
+Managed policy may prevent this. Otherwise build from reviewed source or stop.
+
+## First launch and privacy
+
+**Use Limited Mode** to scan one local folder. Choose Documents, Music,
+Desktop, Downloads, Pictures, Movies or Other Folder, confirm the actual folder
+in the picker, then press Scan. Everything outside it is excluded. No automatic
+scan, folder sweep or merged inventories. macOS may ask for access or remember
+a previous decision. Check Privacy & Security → Files & Folders if listed.
+Music and Pictures are folders, not media-library API requests.
+
+**Startup scans are gated off in this build.** No protected directory has yet
+passed the packaged-app qualification matrix. Check Access therefore reports
+undetermined even with Full Disk Access (FDA). FDA isn't needed for onboarding.
+The Settings button is a shortcut to System Settings → Privacy & Security →
+Full Disk Access, not a grant. For qualification, enable the installed app
+(add it with + if absent), quit and reopen that same copy, then Check Again.
+Where qualified, a bounded protected-directory metadata check can suggest
+access, never prove it. Missing Mail data can make the result inconclusive.
+A fresh check is required before each startup scan. macOS still enforces access
+during scanning. Moving or re-signing a build may require renewed consent.
+
+**Access…** reopens setup. DiskScope remembers only the setup route, not a
+grant, folder, bookmark or inventory. Select again after relaunch. Quitting,
+changing scope or starting a new scan clears results and tags. Scanning reads
+metadata (including names, paths, dates and sizes), not file contents. No
+telemetry. macOS may keep picker history and consent records. Copy Path puts
+a path on the system clipboard. The app is unsandboxed and runs as you.
 
 ## Build and launch
 
@@ -9,10 +56,15 @@ No package dependencies or full Xcode required. Deployment target 14; earlier sy
 
 ```sh
 swift test --enable-swift-testing --disable-xctest
+swift test --enable-swift-testing --disable-xctest --sanitize address
 swift build -c release
 scripts/package.sh
 open dist/DiskScope.app
 ```
+
+For a clean, committed release build use `scripts/release.sh`. It validates
+the arm64 app and extracted ZIP and creates the ZIP, PNG and SHA256SUMS in
+`dist/`. Run `(cd dist && shasum -a 256 -c SHA256SUMS)` to check both assets.
 
 The script lints the plist and ad-hoc signs and verifies a local bundle; this is not
 a notarized distribution. For a GUI smoke test run
@@ -23,7 +75,7 @@ The manifest supplies the CLT Testing macro plugin directory when present.
 
 ## Investigate storage
 
-- Choose a **local folder** or use **Startup disk** (Data and System), then Scan.
+- Choose a **local folder**, then Scan.
   Double-click a directory or its tile to enter; use Up to return. During scanning,
   rankings are provisional. Cancel keeps partial results; Scan starts fresh.
 - Switch between disk allocation and logical length. Filter by name and use More
@@ -38,9 +90,6 @@ The manifest supplies the CLT Testing macro plugin directory when present.
   tagged folder to explore it in All. Copy path or Reveal in Finder to inspect it.
   Reveal rechecks device, ID and type without following symlinks.
   Don't modify system files, app packages or managed libraries based on size alone.
-- Errors shows samples. If needed, grant the app Full Disk Access in System
-  Settings → Privacy & Security, relaunch and rescan. Rebuilding can reset consent.
-  Terminal permissions are independent. Scans are live observations, not snapshots.
 
 ## Move to Trash
 
@@ -79,6 +128,9 @@ branches may be incomplete. No privileged helper or privacy bypass.
 
 ## Benchmark
 
+ScanBench is a separate developer CLI that runs with Terminal permissions,
+not the app’s onboarding. Use fixture paths for correctness checks.
+
 ```sh
 # New directory; allow ~250 MB and 50,000 files. Ruby is only for generating fixtures.
 ruby scripts/fixture.rb "$PWD/.build/fixture-new"
@@ -86,7 +138,6 @@ bin="$(swift build -c release --show-bin-path)/ScanBench"
 "$bin" "$PWD/.build/fixture-new" 4
 "$bin" "$PWD/.build/fixture-new" 4 --fallback
 "$bin" /System/Library/Frameworks 4
-# Optional: "$bin" --startup 4
 ```
 
 Compare the generator's independent lstat totals to the CLI. Exit 1 indicates

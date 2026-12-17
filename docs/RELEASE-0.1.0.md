@@ -1,0 +1,30 @@
+# DiskScope 0.1.0 · build 1 · local candidate
+
+Apple silicon, macOS 14 minimum. Local validation platform: macOS 27.2,
+Swift 6.4.2, SDK 27.2. Not published.
+
+- Native welcome and access setup, a new icon, and single-folder Limited Mode.
+- Explore sizes in a treemap and sortable-by-size inventory. Review Later,
+  Keep and Delete tabs span the scan. Delete is a marker, not a file operation.
+- Scans use metadata, not content. No telemetry or saved inventory. Confirmed
+  Move to Trash acts on one item including all folder contents; revalidation
+  cannot eliminate the race with a concurrent path change.
+- **Startup scans unavailable pending probe qualification.** Use Limited Mode,
+  choose one folder, then Scan. Check Access returns undetermined without a
+  qualified location; opening Settings neither grants nor proves access.
+
+When available, verify DiskScope-0.1.0-macos-arm64.zip against SHA256SUMS,
+extract and move the app to Applications. Ad-hoc signed only; **not Developer
+ID signed or notarized**. Gatekeeper can block downloaded copies. See
+[installation, permissions and recovery](../README.md).
+
+## Manual acceptance still required
+
+Before enabling a platform, use a disposable account and a separate QA bundle
+compiled with `-Xswiftc -DQUALIFY_MAIL` in the package build flags. Never ship
+that override. From Finder, test Mail metadata with FDA off, folder grants only,
+FDA on, revoked and Mail absent. Require silent, discriminating results without
+materialization; reject otherwise. Record the OS and repeat with the final
+signed build. See the [acceptance matrix](RELEASE-0.1.0-PLAN.md#6-acceptance-and-evidence)
+for picker consent, relaunch, assistive technology, Finder and Dock, Gatekeeper,
+deployment-floor and external download checks. No real Trash operation in tests.

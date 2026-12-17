@@ -79,7 +79,8 @@ extension Controller {
   }
 
   @objc func trashItem(_ sender: NSMenuItem) {
-    guard let id = sender.representedObject as? Int, let row = selected, row.id == id,
+    guard available, !access.setup, let id = sender.representedObject as? Int, let row = selected,
+      row.id == id,
       let scan, let page, row.canTrash(page.stats)
     else { return }
     let prompt = NSAlert()
@@ -88,7 +89,8 @@ extension Controller {
     prompt.informativeText =
       "\(row.path)\n\(bytes(row.allocated)) allocated • \(bytes(row.logical)) logical (scan sizes)\n\n"
       + (row.directory
-        ? "This folder and all its contents (including any marked Keep)" : "This file")
+        ? "This folder and all its contents (including unscanned items and any marked Keep)"
+        : "This file")
       + " will be moved to Trash."
     prompt.addButton(withTitle: "Cancel")
     prompt.addButton(withTitle: "Move to Trash").hasDestructiveAction = true

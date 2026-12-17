@@ -4,13 +4,14 @@
 <key>CFBundleName</key><string>DiskScope</string>
 <key>CFBundleIdentifier</key><string>io.github.drvillo.DiskScope</string>
 <key>CFBundleExecutable</key><string>DiskScope</string>
+<key>CFBundleIconFile</key><string>DiskScope.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDesktopFolderUsageDescription</key><string>Include Desktop file sizes in your scan.</string>
-<key>NSDocumentsFolderUsageDescription</key><string>Include Documents file sizes in your scan.</string>
-<key>NSDownloadsFolderUsageDescription</key><string>Include Downloads file sizes in your scan.</string>
-<key>NSRemovableVolumesUsageDescription</key><string>Inventory a selected local volume.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Scan names and sizes in Desktop, not file contents.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Scan names and sizes in Documents, not file contents.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Scan names and sizes in Downloads, not file contents.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Scan names and sizes on the selected local volume, not file contents.</string>
 </dict></plist>

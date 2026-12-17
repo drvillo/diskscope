@@ -3,6 +3,13 @@ import AppKit
 // Opt-in local integration check; run from the repository after packaging.
 extension Controller {
   func runSmokeTest() {
+    reset()
+    start()
+    guard access.setup, scan == nil, window.contentView !== explorer else { exit(10) }
+    limited()
+    reset()
+    start()
+    guard !startButton.isEnabled, scan == nil, access.scope == nil else { exit(12) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) { exit(2) }
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
@@ -11,9 +18,15 @@ extension Controller {
       guard response == .cancel, self.window.isVisible, self.table.visibleRect.height > 50 else {
         exit(3)
       }
-      self.folder = FileManager.default.currentDirectoryPath + "/Sources"
-      self.start()
-      self.checkScan(drilled: false)
+      Task { @MainActor in
+        let path = FileManager.default.currentDirectoryPath + "/Sources"
+        guard await self.access.choose({ URL(fileURLWithPath: path, isDirectory: true) }) else {
+          exit(11)
+        }
+        self.clear()
+        self.start()
+        self.checkScan(drilled: false)
+      }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
       guard panel.isVisible else { exit(4) }

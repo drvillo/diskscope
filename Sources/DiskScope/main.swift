@@ -83,7 +83,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   lazy var more = button("More", #selector(showMore))
   lazy var errors = button("Errors", #selector(showErrors))
   lazy var revealButton = button("Reveal in Finder", #selector(reveal))
-  var folder: String?, scan: Scan?, page: Page?, timer: Timer?
+  let smoke = CommandLine.arguments.dropFirst().first == "--smoke-test"
+  let explorer = NSStackView(), suggestions = NSStackView()
+  lazy var access = makeAccess()
+  let coverage = NSTextField(labelWithString: "")
+  lazy var accessButton = button("Access…", #selector(revisit))
+  var scan: Scan?, page: Page?, timer: Timer?
   var current = 0, version = 0, limit = 200
   var querying = false, stopping = false
   var notice: String?
@@ -95,7 +100,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     return rows[table.selectedRow]
   }
 
-  private func button(_ title: String, _ action: Selector) -> NSButton {
+  func button(_ title: String, _ action: Selector) -> NSButton {
     NSButton(title: title, target: self, action: action)
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -103,6 +108,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     let app = NSMenu()
     let edit = NSMenu(title: "Edit")
     menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
+    app.addItem(
+      withTitle: "About DiskScope",
+      action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    app.addItem(withTitle: "Access…", action: #selector(revisit), keyEquivalent: ",").target = self
+    app.addItem(.separator())
     app.addItem(
       withTitle: "Quit DiskScope", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
@@ -116,18 +126,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     window.title = "DiskScope"
     window.minSize = NSSize(width: 930, height: 670)
     window.isReleasedWhenClosed = false
-    let stack = NSStackView()
+    let stack = explorer
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 9
     stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
-    window.contentView = stack
+
     func line(_ views: NSView...) { stack.addArrangedSubview(NSStackView(views: views)) }
     func full(_ view: NSView) {
       stack.addArrangedSubview(view)
       view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
     }
-    for field in [scope, status, location, detail] {
+    for field in [coverage, scope, status, location, detail] {
       field.lineBreakMode = .byTruncatingMiddle
       field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       field.isSelectable = true
@@ -142,7 +152,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     search.placeholderString = "Filter by name"
     search.delegate = self
     search.widthAnchor.constraint(equalToConstant: 170).isActive = true
-    line(startup, pick, startButton, cancelButton, metric, errors)
+    line(accessButton, startup, pick, startButton, cancelButton, metric, errors)
+    for (index, choice) in Self.choices.enumerated() {
+      let item = button(choice.0 + "…", #selector(choose))
+      item.tag = index
+      suggestions.addArrangedSubview(item)
+    }
+    stack.addArrangedSubview(suggestions)
+    full(coverage)
     full(scope)
     full(status)
     line(
@@ -192,21 +209,21 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
       tagButton(.reviewLater), tagButton(.delete), tagButton(.none))
     let note = NSTextField(
       wrappingLabelWithString:
-        "Scanning is read-only • Links, child mounts and cloud-only folders excluded. Allocations can share blocks and are not savings.\nMissing folders? Optionally grant DiskScope Full Disk Access in Privacy & Security, relaunch and rescan."
+        "Scanning is read-only • Links, child mounts and cloud-only folders excluded. Allocations can share blocks and are not savings.\nmacOS enforces access as you scan. Changing scope or starting a scan clears results and tags."
     )
     note.font = .systemFont(ofSize: 12)
     note.textColor = .secondaryLabelColor
     full(note)
-    reset()
-    window.center()
+    if access.setup { welcome() } else { showExplorer() }
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
-    if CommandLine.arguments.dropFirst().first == "--smoke-test" { runSmokeTest() }
+    if smoke { runSmokeTest() }
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   @objc func reset() {
-    folder = nil
+    guard available, !access.setup, access.route == .startup else { return }
+    access.reset()
     clear()
   }
   func clear() {
@@ -219,19 +236,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     table.reloadData()
     map.rows = []
     map.needsDisplay = true
-    var fs = statfs()
-    let capacity =
-      statfs("/", &fs) == 0
-      ? " • \(bytes(fs.f_bavail * UInt64(fs.f_bsize))) available of \(bytes(fs.f_blocks * UInt64(fs.f_bsize)))"
-      : ""
-    scope.stringValue = folder ?? ("Startup disk • Data + System" + capacity)
-    status.stringValue = "Ready • Press Scan to begin"
+    switch access.scope {
+    case .startup: scope.stringValue = "Startup disk — Data + System"
+    case .folder(let path, _):
+      scope.stringValue =
+        (access.route == .limited ? "Limited — " : "") + "Selected folder only: " + path
+    case nil: scope.stringValue = "Limited — selected folder only"
+    }
+    coverage.stringValue =
+      access.scope == nil
+      ? "Choose one folder to scan. Everything outside it is excluded."
+      : "Ready • Press Scan to begin"
+    status.stringValue = access.message
     location.stringValue = "Double-click a directory to explore its contents."
     controls(false)
     selection()
   }
   func controls(_ busy: Bool) {
     for b in [startButton, pick, startup] { b.isEnabled = !busy }
+    startButton.isEnabled = !busy && access.scope != nil
+    accessButton.isEnabled = !busy
+    for case let item as NSButton in suggestions.arrangedSubviews { item.isEnabled = !busy }
     cancelButton.isEnabled = busy && !stopping
     let all = tabs.selectedSegment == 0
     mode.isEnabled = all
@@ -241,24 +266,25 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     more.isEnabled = all && (page?.matches ?? 0) > limit
     errors.isEnabled = (page?.stats.errors ?? 0) > 0
   }
-  @objc func choose() {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    panel.resolvesAliases = false
-    if panel.runModal() == .OK, let url = panel.url {
-      folder = url.path
-      clear()
+  @objc func start() {
+    guard available, !access.setup, access.scope != nil else { return }
+    Task {
+      guard let target = await access.authorizeScan() else {
+        if access.setup { welcome() } else if access.scope == nil { folderFailure() }
+        return
+      }
+      beginScan(target)
     }
   }
-  @objc func start() {
+
+  private func beginScan(_ target: Scope) {
     clear()
     stopping = false
-    let job = Scan(folder: folder)
+    let job = Scan(authorized: target)
     scan = job
     current = job.root
     controls(true)
-    status.stringValue = "Scanning…"
+    coverage.stringValue = "Scanning…"
     timer = Timer.scheduledTimer(
       timeInterval: 0.3, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
     navigate(current)
@@ -266,7 +292,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   @objc func cancel() {
     guard let scan else { return }
     stopping = true
-    status.stringValue = "Stopping…"
+    coverage.stringValue = "Stopping…"
     cancelButton.isEnabled = false
     DispatchQueue.global().async { scan.cancel() }
   }
@@ -329,10 +355,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
       s.done
       ? (s.cancelled ? "Cancelled • partial" : s.partial ? "Incomplete" : "Finished")
       : (stopping ? "Stopping…" : "Scanning • provisional")
-    status.stringValue =
+    coverage.stringValue =
       "\(state)   \(s.entries.formatted()) entries • \(s.pending) pending • \(String(format:"%.1f",s.seconds)) s • \(s.errors) errors (\(s.denied) denied) • \(s.skipped) skipped • \(s.approximate) stat estimates"
     location.stringValue =
       "\(view.folder.path.isEmpty ? "Startup disk" : view.folder.path)   —   \(bytes(view.folder.size(logical)))   •   \(view.rows.count) of \(view.matches)"
+    status.stringValue = access.message
     if let notice {
       status.stringValue = notice
       self.notice = nil

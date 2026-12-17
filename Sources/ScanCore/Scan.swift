@@ -124,13 +124,29 @@ public final class Scan: @unchecked Sendable {
   private var active = 0
   public let root: Int
 
-  public init(folder: String? = nil, workers: Int = 4, fallback: Bool = false) {
+  public convenience init(folder: String? = nil, workers: Int = 4, fallback: Bool = false) {
+    self.init(folder: folder, expected: nil, workers: workers, fallback: fallback)
+  }
+
+  package convenience init(authorized: Scope) {
+    switch authorized {
+    case .startup: self.init()
+    case .folder(let path, let id):
+      self.init(folder: path, expected: id, workers: 4, fallback: false)
+    }
+  }
+
+  private init(folder: String?, expected: DirectoryID?, workers: Int, fallback: Bool) {
     self.fallback = fallback
     root = folder == nil ? 0 : 1
     _ = store.add(Node(), name: Array("Startup disk".utf8)[...])
     for path in folder.map({ [$0] }) ?? ["/", "/System/Volumes/Data"] {
       let id = store.add(Node(next: store[0].first), name: Array(path.utf8)[...])
       store[0].first = Int32(id)
+      if let expected {
+        store[id].inode = expected.inode
+        store[id].device = expected.device
+      }
       pending.append(Int32(id))
     }
     stats.pending = pending.count

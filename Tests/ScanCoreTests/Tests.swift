@@ -246,3 +246,134 @@ private final class FakeTrash: TrashService {
   #expect(TrashPolicy.allows("/System/Volumes/Data/Users/test/Downloads/file"))
   #expect(TrashPolicy.allows("/Volumes/External/Photos"))
 }
+
+private let identity = DirectoryID(inode: 42, device: 10)
+
+@MainActor @Test func startupRequiresFreshEvidence() async {
+  var saved: String?
+  var answers: [Reading] = [
+    .blocked, .undetermined, .readable(identity), .readable(identity), .blocked,
+  ]
+  let flow = AccessFlow(
+    saved: "invalid", save: { saved = $0 },
+    open: {
+      #expect(saved == "settings")
+      return false
+    },
+    probe: { request in
+      #expect(request == .protectedLocation)
+      return answers.removeFirst()
+    })
+  #expect(flow.route == .unset)
+  flow.reset()
+  #expect(await flow.authorizeScan() == nil)
+  #expect(
+    await flow.choose {
+      Issue.record("unexpected picker")
+      return nil
+    } == false)
+  flow.settings()
+  #expect(flow.setup && !flow.message.isEmpty)
+  for _ in 0..<2 {
+    #expect(await flow.check() == false)
+    #expect(await flow.authorizeScan() == nil)
+  }
+  #expect(await flow.check())
+  #expect(saved == "startup")
+  #expect(await flow.authorizeScan() == .startup)
+  #expect(await flow.authorizeScan() == nil)
+  #expect(flow.scope == nil && flow.setup && answers.isEmpty)
+  let next = AccessFlow(
+    saved: saved, save: { _ in }, open: { false },
+    probe: { _ in
+      Issue.record("unexpected probe")
+      return .blocked
+    })
+  #expect(next.setup && next.scope == nil)
+  #expect(await next.authorizeScan() == nil)
+}
+
+@MainActor @Test func limitedSelection() async {
+  var saved: String?
+  var calls = [Request]()
+  var answers: [Reading] = [
+    .blocked, .readable(identity), .readable(identity),
+    .readable(DirectoryID(inode: 43, device: 10)),
+  ]
+  let flow = AccessFlow(
+    saved: nil, save: { saved = $0 }, open: { false },
+    probe: {
+      calls.append($0)
+      return answers.removeFirst()
+    })
+  flow.limited()
+  flow.reset()
+  #expect(await flow.authorizeScan() == nil)
+  for path in ["/", "/system/Volumes/Data/", "/a/..", "/System/Volumes/./Data"] {
+    #expect(await flow.choose { URL(fileURLWithPath: path, isDirectory: true) } == false)
+  }
+  #expect(await flow.choose { URL(string: "https://example.com") } == false)
+  #expect(calls.isEmpty)
+  let url = URL(fileURLWithPath: "/sample", isDirectory: true)
+  #expect(await flow.choose { url } == false)
+  #expect(await flow.choose { url })
+  #expect(await flow.choose { nil } == false)
+  #expect(await flow.authorizeScan() == .folder("/sample", identity))
+  #expect(await flow.authorizeScan() == nil)
+  #expect(flow.scope == nil)
+  #expect(calls == Array(repeating: .folder("/sample"), count: 4))
+  #expect(saved == "limited")
+  let next = AccessFlow(saved: saved, save: { _ in }, open: { false }, probe: { _ in .blocked })
+  #expect(!next.setup && next.scope == nil)
+}
+
+@MainActor @Test func staleCheckCannotSwitchMode() async {
+  var invalidate: (() -> Void)?
+  let flow = AccessFlow(
+    saved: "settings", save: { _ in }, open: { false },
+    probe: { _ in
+      invalidate?()
+      return .readable(identity)
+    })
+  invalidate = { [weak flow] in flow?.limited() }
+  #expect(await flow.check() == false)
+  #expect(flow.route == .limited && !flow.busy)
+  #expect(await flow.authorizeScan() == nil)
+}
+
+@Test func boundedDirectoryReadAndRootIdentity() throws {
+  for code in [ENOENT, ELOOP, ENODATA, EXDEV, EIO, ENOTSUP] {
+    #expect(Reading.failure(code) == .undetermined)
+  }
+  #expect(Reading.failure(EPERM) == .blocked)
+  #expect(Reading.failure(EACCES) == .blocked)
+  try fixture { root in
+    let fm = FileManager.default
+    let path = root + "/scope"
+    try fm.createDirectory(atPath: path, withIntermediateDirectories: false)
+    guard case .readable(let id) = Reading.directory(path) else {
+      Issue.record("empty directory rejected")
+      return
+    }
+    try fm.createSymbolicLink(atPath: root + "/alias", withDestinationPath: path)
+    #expect(Reading.directory(root + "/alias") == .undetermined)
+    #expect(Reading.directory(root + "/missing") == .undetermined)
+    try fm.moveItem(atPath: path, toPath: path + "-old")
+    try fm.createDirectory(atPath: path, withIntermediateDirectories: false)
+    let scan = Scan(authorized: .folder(path, id))
+    let stats = scan.wait()
+    #expect(stats.partial && stats.errors == 1 && stats.entries == 0)
+  }
+}
+
+@Test func deleteMarkerNeverAuthorizesTrash() throws {
+  try fixture(in: URL.cachesDirectory) { root in
+    let scan = Scan(folder: root)
+    _ = scan.wait()
+    let trash = FakeTrash()
+    scan.mark(scan.root, as: .delete)
+    let row = scan.page(scan.root).folder
+    #expect(throws: TrashError.self) { try scan.moveToTrash(row, using: trash) }
+    #expect(trash.paths.isEmpty)
+  }
+}
