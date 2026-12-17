@@ -1,7 +1,7 @@
-# DiskScope 0.1.0 · build 1 · local candidate
+# DiskScope 0.1.0 · build 1
 
 Apple silicon, macOS 14 minimum. Local validation platform: macOS 27.2,
-Swift 6.4.2, SDK 27.2. Not published.
+Swift 6.4.2, SDK 27.2.
 
 - Native welcome and access setup, a new icon, and single-folder Limited Mode.
 - Explore sizes in a treemap and sortable-by-size inventory. Review Later,
@@ -17,8 +17,8 @@ Swift 6.4.2, SDK 27.2. Not published.
 - Alternatively, **Use Limited Mode**, choose one folder, then press **Scan**.
   Return to **Access…** to recheck or switch modes.
 
-When available, verify DiskScope-0.1.0-macos-arm64.zip against SHA256SUMS,
-extract and move the app to Applications. Ad-hoc signed only; **not Developer
+Download the compiled ZIP from [GitHub Releases](https://github.com/drvillo/diskscope/releases/tag/v0.1.0), verify it against SHA256SUMS,
+then extract and move the app to Applications. Ad-hoc signed only; **not Developer
 ID signed or notarized**. Gatekeeper can block downloaded copies. See
 [installation, permissions and recovery](../README.md).
 

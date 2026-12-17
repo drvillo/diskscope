@@ -11,8 +11,7 @@ and tag items for review before deciding what to move to Trash.
 
 ## Install
 
-When published, download **DiskScope-0.1.0-macos-arm64.zip**, not GitHub’s
-source archives. Before extracting, compare the output of
+Download **DiskScope-0.1.0-macos-arm64.zip** from [GitHub Releases](https://github.com/drvillo/diskscope/releases/tag/v0.1.0), not GitHub’s source archives. Before extracting, compare the output of
 `shasum -a 256 DiskScope-0.1.0-macos-arm64.zip` with the release SHA256SUMS.
 A checksum verifies bytes, not publisher identity. Move DiskScope.app to
 Applications before launching or granting access.
