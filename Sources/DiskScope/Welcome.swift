@@ -154,7 +154,8 @@ extension Controller {
   ]
 
   @objc func choose(_ sender: NSButton) {
-    guard available, !access.setup, sender === pick || access.route == .limited else { return }
+    guard available, !access.setup else { return }
+    guard sender === pick || access.route == .limited else { return }
     Task {
       let accepted = await access.choose {
         let panel = NSOpenPanel()

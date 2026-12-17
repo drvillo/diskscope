@@ -27,7 +27,7 @@ package enum Reading: Equatable, Sendable {
     var entry = DWEntry()
     let result = dw_next(stream, &entry)
     guard result >= 0 else { return failure(-result) }
-    guard entry.error == 0 else { return .undetermined }
+    guard entry.error == 0 else { return failure(entry.error) }
     return .readable(DirectoryID(inode: inode, device: device))
   }
 }
