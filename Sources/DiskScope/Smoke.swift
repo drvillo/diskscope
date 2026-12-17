@@ -3,11 +3,23 @@ import AppKit
 // Opt-in local integration check; run from the repository after packaging.
 extension Controller {
   func runSmokeTest() {
-    reset()
+    startAnyway()
     start()
     guard access.setup, scan == nil, window.contentView !== explorer else { exit(10) }
-    limited()
-    reset()
+    Task {
+      guard await !access.check(), access.canStartAnyway else { exit(13) }
+      welcome()
+      startAnyway()
+      guard access.scope == .startup, startButton.isEnabled, pick.isHidden,
+        suggestions.isHidden, scan == nil, window.contentView === explorer
+      else { exit(14) }
+      revisit()
+      limited()
+      smokeLimited()
+    }
+  }
+
+  private func smokeLimited() {
     start()
     guard !startButton.isEnabled, scan == nil, access.scope == nil else { exit(12) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) { exit(2) }
@@ -75,7 +87,7 @@ extension Controller {
         self.map.rows.first?.id == self.current
       else { exit(9) }
       print(
-        "PASS window, panel, scan, table, map bounds, drill-down, context targeting, global tags; active=\(NSApp.isActive)"
+        "PASS startup choice (idle), limited mode, window, panel, scan, table, map bounds, drill-down, context targeting, global tags; active=\(NSApp.isActive)"
       )
       NSApp.terminate(nil)
     }

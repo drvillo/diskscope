@@ -77,8 +77,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     labels: ["Children", "Top files"], trackingMode: .selectOne, target: nil, action: nil)
   lazy var startButton = button("Scan", #selector(start))
   lazy var cancelButton = button("Cancel", #selector(cancel))
-  lazy var pick = button("Choose folder…", #selector(choose))
-  lazy var startup = button("Startup disk", #selector(reset))
+  lazy var pick = button("Other Folder…", #selector(choose))
   lazy var up = button("↑ Up", #selector(ascend))
   lazy var more = button("More", #selector(showMore))
   lazy var errors = button("Errors", #selector(showErrors))
@@ -152,7 +151,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     search.placeholderString = "Filter by name"
     search.delegate = self
     search.widthAnchor.constraint(equalToConstant: 170).isActive = true
-    line(accessButton, startup, pick, startButton, cancelButton, metric, errors)
+    line(accessButton, pick, startButton, cancelButton, metric, errors)
     for (index, choice) in Self.choices.enumerated() {
       let item = button(choice.0 + "…", #selector(choose))
       item.tag = index
@@ -221,11 +220,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-  @objc func reset() {
-    guard available, !access.setup, access.route == .startup else { return }
-    access.reset()
-    clear()
-  }
   func clear() {
     version += 1
     scan = nil
@@ -253,7 +247,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSTableViewDataSource, 
     selection()
   }
   func controls(_ busy: Bool) {
-    for b in [startButton, pick, startup] { b.isEnabled = !busy }
+    for b in [startButton, pick] { b.isEnabled = !busy }
     startButton.isEnabled = !busy && access.scope != nil
     accessButton.isEnabled = !busy
     for case let item as NSButton in suggestions.arrangedSubviews { item.isEnabled = !busy }

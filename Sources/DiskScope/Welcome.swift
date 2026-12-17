@@ -87,25 +87,25 @@ extension Controller {
       "Full Disk Access helps DiskScope see more of your startup disk. Check Access tests protected directory metadata where supported, not a grant. Some locations may still be inaccessible."
     )
     if !access.message.isEmpty { label(access.message, bold: true) }
-    if !canCheck {
-      label(
-        "Startup scans aren’t available on this build. You don’t need Full Disk Access for Limited Mode.",
-        size: 13)
-    }
     let primary = button("Open Full Disk Access Settings", #selector(settings))
     primary.keyEquivalent = "\r"
     stack.addArrangedSubview(primary)
     stack.addArrangedSubview(
       NSStackView(views: [
-        button(intro ? "Check Access" : "Check Again", #selector(check)),
+        button("Check Access", #selector(check)),
         button("Use Limited Mode", #selector(limited)),
       ]))
+    if access.canStartAnyway {
+      stack.addArrangedSubview(button("Start Startup Scan Anyway", #selector(startAnyway)))
+      label(
+        "DiskScope will remember this choice. Press Scan in the next window to begin.", size: 13)
+    }
     label("System Settings → Privacy & Security → Full Disk Access", bold: true)
     label(
       "Enable DiskScope or click + and select this copy. Authenticate if asked.\n"
         + Bundle.main.bundleURL.path, size: 13)
     label(
-      "Choose Quit & Reopen if offered, or quit and reopen this copy. Check again, then scan. Quitting or changing scope clears results and tags.",
+      "Choose Quit & Reopen if offered, or quit and reopen this copy. Then click Check Access. Quitting or changing scope clears results and tags.",
       size: 13)
     present(stack, size: NSSize(width: 600, height: max(540, stack.fittingSize.height + 16)))
   }
@@ -131,6 +131,12 @@ extension Controller {
     }
   }
 
+  @objc func startAnyway() {
+    guard available, access.canStartAnyway else { return }
+    access.startAnyway()
+    showExplorer()
+  }
+
   @objc func limited() {
     guard available, access.setup else { return }
     access.limited()
@@ -140,8 +146,7 @@ extension Controller {
   func showExplorer() {
     let limited = access.route == .limited
     suggestions.isHidden = !limited
-    startup.isHidden = limited
-    pick.title = limited ? "Other Folder…" : "Choose folder…"
+    pick.isHidden = !limited
     clear()
     present(explorer, size: NSSize(width: 1040, height: 760))
     window.minSize = NSSize(width: 930, height: 670)
@@ -155,7 +160,7 @@ extension Controller {
 
   @objc func choose(_ sender: NSButton) {
     guard available, !access.setup else { return }
-    guard sender === pick || access.route == .limited else { return }
+    guard access.route == .limited else { return }
     Task {
       let accepted = await access.choose {
         let panel = NSOpenPanel()

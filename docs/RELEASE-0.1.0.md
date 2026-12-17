@@ -9,9 +9,13 @@ Swift 6.4.2, SDK 27.2. Not published.
 - Scans use metadata, not content. No telemetry or saved inventory. Confirmed
   Move to Trash acts on one item including all folder contents; revalidation
   cannot eliminate the race with a concurrent path change.
-- **Startup scans unavailable pending probe qualification.** Use Limited Mode,
-  choose one folder, then Scan. Check Access returns undetermined without a
-  qualified location; opening Settings neither grants nor proves access.
+- **Open Full Disk Access Settings**, enable the installed app, quit and reopen
+  it, then click **Check Access**. This build has no qualified metadata probe
+  and cannot verify Full Disk Access. **Start Startup Scan Anyway** remembers
+  your choice across launches, not a grant. Press **Scan** to start. macOS
+  enforces access; incomplete results show errors and denied counts.
+- Alternatively, **Use Limited Mode**, choose one folder, then press **Scan**.
+  Return to **Access…** to recheck or switch modes.
 
 When available, verify DiskScope-0.1.0-macos-arm64.zip against SHA256SUMS,
 extract and move the app to Applications. Ad-hoc signed only; **not Developer
@@ -20,7 +24,7 @@ ID signed or notarized**. Gatekeeper can block downloaded copies. See
 
 ## Manual acceptance still required
 
-Before enabling a platform, use a disposable account and a separate QA bundle
+Before enabling the metadata probe on a platform, use a disposable account and a separate QA bundle
 compiled with `-Xswiftc -DQUALIFY_MAIL` in the package build flags. Never ship
 that override. From Finder, test Mail metadata with FDA off, folder grants only,
 FDA on, revoked and Mail absent. Require silent, discriminating results without

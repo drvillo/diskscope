@@ -24,26 +24,28 @@ Managed policy may prevent this. Otherwise build from reviewed source or stop.
 
 ## First launch and privacy
 
-**Use Limited Mode** to scan one local folder. Choose Documents, Music,
-Desktop, Downloads, Pictures, Movies or Other Folder, confirm the actual folder
-in the picker, then press Scan. Everything outside it is excluded. No automatic
-scan, folder sweep or merged inventories. macOS may ask for access or remember
-a previous decision. Check Privacy & Security → Files & Folders if listed.
-Music and Pictures are folders, not media-library API requests.
+For the broadest startup scan, click **Open Full Disk Access Settings**.
+In System Settings → Privacy & Security → Full Disk Access, enable the installed
+DiskScope.app (add it with + if absent). Quit and reopen that same copy,
+then click **Check Access**. Moving or re-signing it may require renewed consent.
 
-**Startup scans are gated off in this build.** No protected directory has yet
-passed the packaged-app qualification matrix. Check Access therefore reports
-undetermined even with Full Disk Access (FDA). FDA isn't needed for onboarding.
-The Settings button is a shortcut to System Settings → Privacy & Security →
-Full Disk Access, not a grant. For qualification, enable the installed app
-(add it with + if absent), quit and reopen that same copy, then Check Again.
-Where qualified, a bounded protected-directory metadata check can suggest
-access, never prove it. Missing Mail data can make the result inconclusive.
-A fresh check is required before each startup scan. macOS still enforces access
-during scanning. Moving or re-signing a build may require renewed consent.
+A readable protected directory can suggest access, never prove it. This build
+has no qualified silent metadata probe, so Check Access reports that it cannot
+verify Full Disk Access even if you enabled it. Choose either:
+
+- **Start Startup Scan Anyway** remembers your preference, not a permission.
+  Press **Scan** to begin, including after relaunch. No repeat check is required.
+  macOS enforces access as DiskScope scans. Look for **Incomplete**, the denied
+  count and **Errors** for examples of what couldn't be read.
+- **Use Limited Mode** to scan one local folder. Choose Documents, Music,
+  Desktop, Downloads, Pictures, Movies or Other Folder, confirm the actual folder
+  in the picker, then press Scan. Everything outside it is excluded. No automatic
+  scan, folder sweep or merged inventories. macOS may ask for access or remember
+  a previous decision. Check Privacy & Security → Files & Folders if listed.
+  Music and Pictures are folders, not media-library API requests.
 
 **Access…** reopens setup. DiskScope remembers only the setup route, not a
-grant, folder, bookmark or inventory. Select again after relaunch. Quitting,
+grant, folder, bookmark or inventory. Reselect limited folders after relaunch. Quitting,
 changing scope or starting a new scan clears results and tags. Scanning reads
 metadata (including names, paths, dates and sizes), not file contents. No
 telemetry. macOS may keep picker history and consent records. Copy Path puts
@@ -69,7 +71,8 @@ the arm64 app and extracted ZIP and creates the ZIP, PNG and SHA256SUMS in
 The script lints the plist and ad-hoc signs and verifies a local bundle; this is not
 a notarized distribution. For a GUI smoke test run
 `dist/DiskScope.app/Contents/MacOS/DiskScope --smoke-test` directly from the repository
-in a logged-in GUI. It opens and cancels a picker, scans Sources, tests right-click targeting,
+in a logged-in GUI. It checks that startup selection stays idle, switches to Limited Mode,
+opens and cancels a picker, scans Sources, tests right-click targeting,
 tags a row, drills down and checks the global Delete tab. It never invokes Trash.
 The manifest supplies the CLT Testing macro plugin directory when present.
 

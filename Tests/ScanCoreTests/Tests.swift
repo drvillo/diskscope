@@ -265,7 +265,7 @@ private let identity = DirectoryID(inode: 42, device: 10)
       return answers.removeFirst()
     })
   #expect(flow.route == .unset)
-  flow.reset()
+  flow.startAnyway()
   #expect(await flow.authorizeScan() == nil)
   #expect(
     await flow.choose {
@@ -279,6 +279,7 @@ private let identity = DirectoryID(inode: 42, device: 10)
     #expect(await flow.authorizeScan() == nil)
   }
   #expect(await flow.check())
+  #expect(!flow.canStartAnyway && flow.message.contains("appears available"))
   #expect(saved == "startup")
   #expect(await flow.authorizeScan() == .startup)
   #expect(await flow.authorizeScan() == nil)
@@ -290,6 +291,45 @@ private let identity = DirectoryID(inode: 42, device: 10)
       return .blocked
     })
   #expect(next.setup && next.scope == nil)
+  #expect(await next.authorizeScan() == nil)
+}
+
+@MainActor @Test(arguments: [Reading.blocked, .undetermined])
+func startupAnywayRequiresChoice(_ reading: Reading) async {
+  var saved: String?
+  let initial = AccessFlow(
+    saved: nil, save: { saved = $0 }, open: { true }, probe: { _ in reading })
+  initial.settings()
+  let flow = AccessFlow(saved: saved, save: { saved = $0 }, open: { true }, probe: { _ in reading })
+  flow.startAnyway()
+  #expect(flow.setup && flow.route == .settings)
+  #expect(await flow.authorizeScan() == nil)
+  #expect(await flow.check() == false)
+  #expect(flow.canStartAnyway && flow.message.contains("cannot verify Full Disk Access"))
+  #expect(saved == "settings")
+  #expect(await flow.authorizeScan() == nil)
+  flow.startAnyway()
+  #expect(!flow.setup && !flow.canStartAnyway && saved == "startupAnyway")
+  #expect(await flow.authorizeScan() == .startup)
+  let next = AccessFlow(
+    saved: saved, save: { saved = $0 }, open: { true },
+    probe: { _ in
+      Issue.record("unexpected probe")
+      return .blocked
+    })
+  #expect(next.message.contains("macOS will enforce access"))
+  #expect(await next.authorizeScan() == .startup)
+  #expect(
+    await next.choose {
+      Issue.record("unexpected picker")
+      return nil
+    } == false)
+  next.revisit()
+  next.startAnyway()
+  #expect(await next.authorizeScan() == nil)
+  next.limited()
+  next.startAnyway()
+  #expect(saved == "limited" && next.scope == nil)
   #expect(await next.authorizeScan() == nil)
 }
 
@@ -307,7 +347,7 @@ private let identity = DirectoryID(inode: 42, device: 10)
       return answers.removeFirst()
     })
   flow.limited()
-  flow.reset()
+  flow.startAnyway()
   #expect(await flow.authorizeScan() == nil)
   for path in ["/", "/system/Volumes/Data/", "/a/..", "/System/Volumes/./Data"] {
     #expect(await flow.choose { URL(fileURLWithPath: path, isDirectory: true) } == false)
@@ -327,17 +367,19 @@ private let identity = DirectoryID(inode: 42, device: 10)
   #expect(!next.setup && next.scope == nil)
 }
 
-@MainActor @Test func staleCheckCannotSwitchMode() async {
+@MainActor @Test(arguments: [Reading.readable(identity), .blocked, .undetermined])
+func staleCheckCannotSwitchMode(_ reading: Reading) async {
   var invalidate: (() -> Void)?
   let flow = AccessFlow(
     saved: "settings", save: { _ in }, open: { false },
     probe: { _ in
       invalidate?()
-      return .readable(identity)
+      return reading
     })
   invalidate = { [weak flow] in flow?.limited() }
   #expect(await flow.check() == false)
-  #expect(flow.route == .limited && !flow.busy)
+  flow.startAnyway()
+  #expect(flow.route == .limited && !flow.busy && !flow.canStartAnyway)
   #expect(await flow.authorizeScan() == nil)
 }
 

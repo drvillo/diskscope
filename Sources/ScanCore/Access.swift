@@ -32,7 +32,7 @@ package enum Reading: Equatable, Sendable {
   }
 }
 
-package enum Route: String { case unset, settings, startup, limited }
+package enum Route: String { case unset, settings, startup, startupAnyway, limited }
 package enum Scope: Equatable, Sendable {
   case startup
   case folder(String, DirectoryID)
@@ -52,6 +52,9 @@ package final class AccessFlow {
   package private(set) var setup: Bool
   package private(set) var busy = false
   package private(set) var message = ""
+  package private(set) var canStartAnyway = false
+  private static let unverified =
+    "DiskScope cannot verify Full Disk Access. macOS will enforce access during scanning. Results may be incomplete."
   private var generation = 0
   private let save: (String) -> Void
   private let open: () -> Bool
@@ -62,7 +65,11 @@ package final class AccessFlow {
     open: @escaping () -> Bool, probe: @escaping (Request) async -> Reading
   ) {
     route = saved.flatMap(Route.init) ?? .unset
-    setup = route != .limited
+    setup = route != .limited && route != .startupAnyway
+    if route == .startupAnyway {
+      scope = .startup
+      message = Self.unverified
+    }
     self.save = save
     self.open = open
     self.probe = probe
@@ -75,6 +82,7 @@ package final class AccessFlow {
 
   package func revisit() {
     generation += 1
+    canStartAnyway = false
     busy = false
     setup = true
     scope = nil
@@ -96,9 +104,13 @@ package final class AccessFlow {
     setup = false
   }
 
-  package func reset() {
-    guard !busy, !setup, route == .startup else { return }
+  package func startAnyway() {
+    guard setup, !busy, canStartAnyway else { return }
+    canStartAnyway = false
+    change(.startupAnyway)
+    setup = false
     scope = .startup
+    message = Self.unverified
   }
 
   private func read(_ request: Request) async -> Reading? {
@@ -115,6 +127,7 @@ package final class AccessFlow {
     guard !busy, setup || scope == .startup,
       let result = await read(.protectedLocation)
     else { return false }
+    canStartAnyway = false
     switch result {
     case .readable:
       message = "Protected location readable. Full Disk Access appears available."
@@ -122,11 +135,10 @@ package final class AccessFlow {
       setup = false
       scope = .startup
       return true
-    case .blocked:
-      message = "Protected location inaccessible. Check Full Disk Access and reopen DiskScope."
-    case .undetermined:
-      message =
-        "Couldn’t verify access. No usable, qualified protected location. Use Limited Mode to scan a folder."
+    case .blocked, .undetermined:
+      let reason = result == .blocked ? "Protected location inaccessible. " : ""
+      message = reason + Self.unverified
+      canStartAnyway = true
     }
     setup = true
     scope = nil
@@ -134,7 +146,7 @@ package final class AccessFlow {
   }
 
   package func choose(_ picker: () async -> URL?) async -> Bool {
-    guard !setup, !busy else { return false }
+    guard route == .limited, !setup, !busy else { return false }
     let token = generation
     busy = true
     let url = await picker()
@@ -164,6 +176,7 @@ package final class AccessFlow {
     guard !setup, !busy, let scope else { return nil }
     switch scope {
     case .startup:
+      if route == .startupAnyway { return .startup }
       guard route == .startup, await check() else { return nil }
       return .startup
     case .folder(let path, let expected):
